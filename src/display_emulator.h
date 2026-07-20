@@ -5,7 +5,7 @@
 
 bool init_display(void);
 void update_display(const bool* chip8_display);
-bool process_events(void);
+bool process_events(bool* keypad);
 void cleanup_display(void);
 
 #endif

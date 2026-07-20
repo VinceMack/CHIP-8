@@ -80,11 +80,38 @@ void update_display(const bool* chip8_display) {
 }
 
 // Process SDL window events (like clicking the 'X' button to close)
-bool process_events() {
+bool process_events(bool* keypad) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         if (event.type == SDL_QUIT) {
-            return false; // Tells the main loop to exit
+            return false; // Exit
+        }
+        
+        // Handle Key Presses and Releases
+        if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
+            bool is_pressed = (event.type == SDL_KEYDOWN);
+            switch (event.key.keysym.sym) {
+                // Top row: 1 2 3 4 -> 1 2 3 C
+                case SDLK_1: keypad[0x1] = is_pressed; break;
+                case SDLK_2: keypad[0x2] = is_pressed; break;
+                case SDLK_3: keypad[0x3] = is_pressed; break;
+                case SDLK_4: keypad[0xC] = is_pressed; break;
+                // Second row: Q W E R -> 4 5 6 D
+                case SDLK_q: keypad[0x4] = is_pressed; break;
+                case SDLK_w: keypad[0x5] = is_pressed; break;
+                case SDLK_e: keypad[0x6] = is_pressed; break;
+                case SDLK_r: keypad[0xD] = is_pressed; break;
+                // Third row: A S D F -> 7 8 9 E
+                case SDLK_a: keypad[0x7] = is_pressed; break;
+                case SDLK_s: keypad[0x8] = is_pressed; break;
+                case SDLK_d: keypad[0x9] = is_pressed; break;
+                case SDLK_f: keypad[0xE] = is_pressed; break;
+                // Bottom row: Z X C V -> A 0 B F
+                case SDLK_z: keypad[0xA] = is_pressed; break;
+                case SDLK_x: keypad[0x0] = is_pressed; break;
+                case SDLK_c: keypad[0xB] = is_pressed; break;
+                case SDLK_v: keypad[0xF] = is_pressed; break;
+            }
         }
     }
     return true; // Keep running

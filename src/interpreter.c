@@ -46,8 +46,8 @@ typedef struct {
     uint16_t PC;
     uint16_t stack[STACK_SIZE];
     uint8_t  SP;
-    uint8_t  delayTimer;
-    uint8_t  soundTimer;
+    uint8_t  delay_timer;
+    uint8_t  sound_timer;
     bool     display[DISPLAY_WIDTH * DISPLAY_HEIGHT];
     bool     keypad[KEYPAD_SIZE];
 } Chip8;
@@ -126,7 +126,10 @@ void execute(Chip8* cpu, Instruction instr) {
                 case 0xE0: /* Clear the display */
                     memset(cpu->display, 0, sizeof(cpu->display));
                     break;
-                case 0xEE: /* Return from subroutine */ break;
+                case 0xEE: /* Return from subroutine */
+                    cpu->SP--;
+                    cpu->PC = cpu->stack[cpu->SP];
+                    break;
                 default: printf("Unknown opcode: 0x%X\n", instr.opcode); break;
             }
             break;
@@ -134,38 +137,92 @@ void execute(Chip8* cpu, Instruction instr) {
         case 0x1: /* Jump to address NNN */
             cpu->PC = instr.NNN;
             break;
-        case 0x2: /* Call subroutine at NNN */ break;
-        case 0x3: /* Skip next if VX == NN */ break;
-        case 0x4: /* Skip next if VX != NN */ break;
-        case 0x5: /* Skip next if VX == VY */ break;
+        case 0x2: /* Call subroutine at NNN */
+            cpu->stack[cpu->SP] = cpu->PC;
+            cpu->SP++;
+            cpu->PC = instr.NNN;
+            break;
+        case 0x3: /* Skip next if VX == NN */
+            if (cpu->V[instr.X] == instr.NN) {
+                cpu->PC += 2;
+            }
+            break;
+        case 0x4: /* Skip next if VX != NN */
+            if (cpu->V[instr.X] != instr.NN) {
+                cpu->PC += 2;
+            }
+            break;
+        case 0x5: /* Skip next if VX == VY */
+            if (cpu->V[instr.X] == cpu->V[instr.Y]) {
+                cpu->PC += 2;
+            }
+            break;
         case 0x6: /* Set VX = NN */
             cpu->V[instr.X] = instr.NN;
             break;
         case 0x7: /* Add NN to VX */
             cpu->V[instr.X] += instr.NN;
             break;
-
         case 0x8:
             switch (instr.N) {
-                case 0x0: /* Set VX = VY */ break;
-                case 0x1: /* VX = VX OR VY */ break;
-                case 0x2: /* VX = VX AND VY */ break;
-                case 0x3: /* VX = VX XOR VY */ break;
-                case 0x4: /* Add (VX = VX + VY, set VF) */ break;
-                case 0x5: /* Subtract (VX = VX - VY, set VF) */ break;
-                case 0x6: /* Shift Right */ break;
-                case 0x7: /* Subtract (VX = VY - VX, set VF) */ break;
-                case 0xE: /* Shift Left */ break;
+                case 0x0: /* Set VX = VY */
+                    cpu->V[instr.X] = cpu->V[instr.Y]; 
+                    break;
+                case 0x1: /* VX = VX OR VY */ 
+                    cpu->V[instr.X] |= cpu->V[instr.Y];
+                    break;
+                case 0x2: /* VX = VX AND VY */ 
+                    cpu->V[instr.X] &= cpu->V[instr.Y];
+                    break;
+                case 0x3: /* VX = VX XOR VY */ 
+                    cpu->V[instr.X] ^= cpu->V[instr.Y];
+                    break;
+                case 0x4: { /* Add (VX = VX + VY, set VF) */ 
+                    uint16_t sum = cpu->V[instr.X] + cpu->V[instr.Y];
+                    cpu->V[instr.X] = sum & 0xFF; // Keep only the lowest 8 bits
+                    cpu->V[0xF] = (sum > 255) ? 1 : 0;
+                    break;
+                }
+                case 0x5: { /* Subtract (VX = VX - VY, set VF) */ 
+                    uint8_t flag = (cpu->V[instr.X] >= cpu->V[instr.Y]) ? 1 : 0;
+                    cpu->V[instr.X] -= cpu->V[instr.Y];
+                    cpu->V[0xF] = flag;
+                    break;
+                }
+                case 0x6: { /* Shift Right */ 
+                    uint8_t lsb = cpu->V[instr.X] & 1; // Extract the least significant bit
+                    cpu->V[instr.X] >>= 1;
+                    cpu->V[0xF] = lsb;
+                    break;
+                }
+                case 0x7: { /* Subtract (VX = VY - VX, set VF) */ 
+                    uint8_t flag = (cpu->V[instr.Y] >= cpu->V[instr.X]) ? 1 : 0;
+                    cpu->V[instr.X] = cpu->V[instr.Y] - cpu->V[instr.X];
+                    cpu->V[0xF] = flag;
+                    break;
+                }
+                case 0xE: { /* Shift Left */ 
+                    uint8_t msb = (cpu->V[instr.X] >> 7) & 1; // Extract the most significant bit
+                    cpu->V[instr.X] <<= 1;
+                    cpu->V[0xF] = msb;
+                    break;
+                }
                 default: printf("Unknown opcode: 0x%X\n", instr.opcode); break;
             }
             break;
 
-        case 0x9: /* Skip next if VX != VY */ break;
+        case 0x9: /* Skip next if VX != VY */
+            if (cpu->V[instr.X] != cpu->V[instr.Y]) {
+                cpu->PC += 2;
+            }
+            break;
         case 0xA: /* Set I = NNN */
             cpu->I = instr.NNN;
             break;
         case 0xB: /* Jump to address NNN + V0 */ break;
-        case 0xC: /* Set VX = random byte AND NN */ break;
+        case 0xC: /* Set VX = random byte AND NN */
+            cpu->V[instr.X] = (rand() % 256) & instr.NN;
+            break;
         case 0xD: /* Draw sprite at (VX, VY) */
             // 1. Get the starting coordinates and wrap them if they are out of bounds
             uint8_t x_pos = cpu->V[instr.X] % DISPLAY_WIDTH;
@@ -217,18 +274,33 @@ void execute(Chip8* cpu, Instruction instr) {
             break;
         case 0xE:
             switch (instr.NN) {
-                case 0x9E: /* Skip next if key VX is pressed */ break;
-                case 0xA1: /* Skip next if key VX is NOT pressed */ break;
+                case 0x9E: /* Skip next if key VX is pressed */
+                    if (cpu->keypad[cpu->V[instr.X]]) {
+                        cpu->PC += 2;
+                    }
+                    break;
+                case 0xA1: /* Skip next if key VX is NOT pressed */
+                    if (!cpu->keypad[cpu->V[instr.X]]) {
+                        cpu->PC += 2;
+                    }
+                    break;
                 default: printf("Unknown opcode: 0x%X\n", instr.opcode); break;
             }
             break;
 
         case 0xF:
             switch (instr.NN) {
-                case 0x07: /* Set VX = delay timer value */ break;
-                case 0x0A: /* Wait for key press, store in VX */ break;
-                case 0x15: /* Set delay timer = VX */ break;
-                case 0x18: /* Set sound timer = VX */ break;
+                case 0x07: /* Set VX = delay timer value */
+                    cpu->V[instr.X] = cpu->delay_timer;
+                    break;
+                case 0x0A: /* Wait for key press, store in VX */
+                    break;
+                case 0x15: /* Set delay timer = VX */
+                    cpu->delay_timer = cpu->V[instr.X];
+                    break;
+                case 0x18: /* Set sound timer = VX */
+                    cpu->sound_timer = cpu->V[instr.X];
+                    break;
                 case 0x1E: /* Add VX to I */ break;
                 case 0x29: /* Set I to font sprite for digit VX */ break;
                 case 0x33: /* Store BCD of VX */ break;
@@ -286,17 +358,32 @@ int main(int argc, char** argv) {
 
     printf("3. Entering main loop...\n");
     bool is_running = true;
-    while (is_running) {
-        // Handle window events (like quitting)
-        is_running = process_events();
+    
+    // Store the time of the last 60Hz tick
+    uint32_t last_tick = SDL_GetTicks();
 
+    while (is_running) {
+        // Pass the keypad to capture user input
+        is_running = process_events(cpu.keypad);
+
+        // Emulate 1 CPU cycle
         emulate_cycle(&cpu);
 
-        // In a real emulator you'd cap this to ~60hz, but for the IBM Logo 
-        // updating every cycle is fine to see it render.
-        update_display(cpu.display);
+        // Check if 16 milliseconds (~60Hz) have passed since the last tick
+        uint32_t current_time = SDL_GetTicks();
+        if (current_time - last_tick >= 16) {
+            
+            // Decrement timers
+            if (cpu.delay_timer > 0) cpu.delay_timer--;
+            if (cpu.sound_timer > 0) cpu.sound_timer--;
+
+            // Render the screen at 60fps
+            update_display(cpu.display);
+            
+            last_tick = current_time;
+        }
         
-        // Add a small delay so it doesn't run millions of instructions per second
+        // Delay to prevent CPU from running too fast
         SDL_Delay(2);
     }
 
