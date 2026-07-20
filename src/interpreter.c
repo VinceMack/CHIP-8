@@ -284,7 +284,7 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
-    printf("3. Initializing Display...\n");
+    printf("3. Entering main loop...\n");
     bool is_running = true;
     while (is_running) {
         // Handle window events (like quitting)
