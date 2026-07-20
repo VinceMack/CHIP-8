@@ -1,0 +1,305 @@
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <SDL.h>          
+#include "display_emulator.h"
+
+// --- CHIP-8 SYSTEM CONSTANTS ---
+#define MEMORY_SIZE 4096
+#define REGISTER_COUNT 16
+#define STACK_SIZE 16
+#define DISPLAY_WIDTH 64
+#define DISPLAY_HEIGHT 32
+#define KEYPAD_SIZE 16
+
+#define ROM_START_ADDRESS 0x200
+#define FONT_START_ADDRESS 0x050
+
+// The standard CHIP-8 font
+static const uint8_t fontset[80] = {
+    0xF0, 0x90, 0x90, 0x90, 0xF0, // 0
+    0x20, 0x60, 0x20, 0x20, 0x70, // 1
+    0xF0, 0x10, 0xF0, 0x80, 0xF0, // 2
+    0xF0, 0x10, 0xF0, 0x10, 0xF0, // 3
+    0x90, 0x90, 0xF0, 0x10, 0x10, // 4
+    0xF0, 0x80, 0xF0, 0x10, 0xF0, // 5
+    0xF0, 0x80, 0xF0, 0x90, 0xF0, // 6
+    0xF0, 0x10, 0x20, 0x40, 0x40, // 7
+    0xF0, 0x90, 0xF0, 0x90, 0xF0, // 8
+    0xF0, 0x90, 0xF0, 0x10, 0xF0, // 9
+    0xF0, 0x90, 0xF0, 0x90, 0x90, // A
+    0xE0, 0x90, 0xE0, 0x90, 0xE0, // B
+    0xF0, 0x80, 0x80, 0x80, 0xF0, // C
+    0xE0, 0x90, 0x90, 0x90, 0xE0, // D
+    0xF0, 0x80, 0xF0, 0x80, 0xF0, // E
+    0xF0, 0x80, 0xF0, 0x80, 0x80  // F
+};
+
+// --- ENCAPSULATED SYSTEM STATE ---
+typedef struct {
+    uint8_t  memory[MEMORY_SIZE];
+    uint8_t  V[REGISTER_COUNT];
+    uint16_t I;
+    uint16_t PC;
+    uint16_t stack[STACK_SIZE];
+    uint8_t  SP;
+    uint8_t  delayTimer;
+    uint8_t  soundTimer;
+    bool     display[DISPLAY_WIDTH * DISPLAY_HEIGHT];
+    bool     keypad[KEYPAD_SIZE];
+} Chip8;
+
+// --- INSTRUCTION STRUCTURE ---
+typedef struct {
+    uint16_t opcode;
+    uint8_t  category; // 1st nibble
+    uint8_t  X;        // 2nd nibble
+    uint8_t  Y;        // 3rd nibble
+    uint8_t  N;        // 4th nibble
+    uint8_t  NN;       // 2nd byte
+    uint16_t NNN;      // 2nd, 3rd, 4th nibbles
+} Instruction;
+
+// Puts the virtual machine in a clean, empty state
+void reset(Chip8* cpu) {
+    // Zero out the entire struct safely
+    memset(cpu, 0, sizeof(Chip8));
+
+    // Initialize pointers
+    cpu->PC = ROM_START_ADDRESS;
+    
+    // Load the font into memory
+    memcpy(&cpu->memory[FONT_START_ADDRESS], fontset, sizeof(fontset));
+}
+
+// Loads a ROM file into the CPU's memory. Returns true on success.
+bool load_rom(Chip8* cpu, const char* path_to_rom) {
+    FILE* rom = fopen(path_to_rom, "rb");
+    if (rom == NULL) {
+        fprintf(stderr, "Error: Could not open ROM file %s\n", path_to_rom);
+        return false;
+    }
+
+    fseek(rom, 0, SEEK_END);
+    long rom_size = ftell(rom);
+    rewind(rom);
+
+    long max_size = MEMORY_SIZE - ROM_START_ADDRESS;
+    if (rom_size > max_size) {
+        fprintf(stderr, "Error: ROM file is too large to fit in memory.\n");
+        fclose(rom);
+        return false; 
+    }
+
+    size_t bytes_read = fread(&cpu->memory[ROM_START_ADDRESS], 1, rom_size, rom);
+    fclose(rom);
+
+    if (bytes_read != (size_t)rom_size) {
+        fprintf(stderr, "Error: Failed to read the entire ROM.\n");
+        return false;
+    }
+
+    return true;
+}
+
+// Decode Phase
+Instruction decode(uint16_t opcode) {
+    Instruction instr;
+    instr.opcode   = opcode;
+    instr.category = (opcode & 0xF000) >> 12;
+    instr.X        = (opcode & 0x0F00) >> 8;
+    instr.Y        = (opcode & 0x00F0) >> 4;
+    instr.N        = (opcode & 0x000F);
+    instr.NN       = (opcode & 0x00FF);
+    instr.NNN      = (opcode & 0x0FFF);
+    return instr;
+}
+
+// Execute Phase
+void execute(Chip8* cpu, Instruction instr) {
+    switch (instr.category) {
+        case 0x0:
+            switch (instr.NN) {
+                case 0xE0: /* Clear the display */
+                    memset(cpu->display, 0, sizeof(cpu->display));
+                    break;
+                case 0xEE: /* Return from subroutine */ break;
+                default: printf("Unknown opcode: 0x%X\n", instr.opcode); break;
+            }
+            break;
+
+        case 0x1: /* Jump to address NNN */
+            cpu->PC = instr.NNN;
+            break;
+        case 0x2: /* Call subroutine at NNN */ break;
+        case 0x3: /* Skip next if VX == NN */ break;
+        case 0x4: /* Skip next if VX != NN */ break;
+        case 0x5: /* Skip next if VX == VY */ break;
+        case 0x6: /* Set VX = NN */
+            cpu->V[instr.X] = instr.NN;
+            break;
+        case 0x7: /* Add NN to VX */
+            cpu->V[instr.X] += instr.NN;
+            break;
+
+        case 0x8:
+            switch (instr.N) {
+                case 0x0: /* Set VX = VY */ break;
+                case 0x1: /* VX = VX OR VY */ break;
+                case 0x2: /* VX = VX AND VY */ break;
+                case 0x3: /* VX = VX XOR VY */ break;
+                case 0x4: /* Add (VX = VX + VY, set VF) */ break;
+                case 0x5: /* Subtract (VX = VX - VY, set VF) */ break;
+                case 0x6: /* Shift Right */ break;
+                case 0x7: /* Subtract (VX = VY - VX, set VF) */ break;
+                case 0xE: /* Shift Left */ break;
+                default: printf("Unknown opcode: 0x%X\n", instr.opcode); break;
+            }
+            break;
+
+        case 0x9: /* Skip next if VX != VY */ break;
+        case 0xA: /* Set I = NNN */
+            cpu->I = instr.NNN;
+            break;
+        case 0xB: /* Jump to address NNN + V0 */ break;
+        case 0xC: /* Set VX = random byte AND NN */ break;
+        case 0xD: /* Draw sprite at (VX, VY) */
+            // 1. Get the starting coordinates and wrap them if they are out of bounds
+            uint8_t x_pos = cpu->V[instr.X] % DISPLAY_WIDTH;
+            uint8_t y_pos = cpu->V[instr.Y] % DISPLAY_HEIGHT;
+
+            // 2. Reset the collision flag to 0
+            cpu->V[0xF] = 0;
+
+            // 3. Loop over each row of the sprite (N rows tall)
+            for (int row = 0; row < instr.N; row++) {
+                
+                // Clipping: Stop drawing if the row goes off the bottom of the screen
+                if (y_pos + row >= DISPLAY_HEIGHT) {
+                    break;
+                }
+
+                // Fetch the sprite byte from memory
+                uint8_t sprite_byte = cpu->memory[cpu->I + row];
+
+                // 4. Loop over the 8 pixels (bits) in this sprite row
+                for (int col = 0; col < 8; col++) {
+                    
+                    // Clipping: Stop drawing if the column goes off the right of the screen
+                    if (x_pos + col >= DISPLAY_WIDTH) {
+                        break;
+                    }
+
+                    // Extract the current bit. 0x80 is 10000000 in binary. 
+                    // We shift it right by 'col' to check each bit from left to right.
+                    uint8_t sprite_pixel = sprite_byte & (0x80 >> col);
+
+                    // If the sprite pixel is ON (not 0)
+                    if (sprite_pixel != 0) {
+                        
+                        // Calculate the 1D array index for our 64x32 display
+                        int display_idx = (y_pos + row) * DISPLAY_WIDTH + (x_pos + col);
+
+                        // If the pixel on the screen is already ON, we have a collision
+                        if (cpu->display[display_idx]) {
+                            cpu->V[0xF] = 1;
+                        }
+
+                        // XOR the sprite pixel onto the display screen
+                        // (If it was ON, it turns OFF. If OFF, it turns ON)
+                        cpu->display[display_idx] ^= true;
+                    }
+                }
+            }
+            break;
+        case 0xE:
+            switch (instr.NN) {
+                case 0x9E: /* Skip next if key VX is pressed */ break;
+                case 0xA1: /* Skip next if key VX is NOT pressed */ break;
+                default: printf("Unknown opcode: 0x%X\n", instr.opcode); break;
+            }
+            break;
+
+        case 0xF:
+            switch (instr.NN) {
+                case 0x07: /* Set VX = delay timer value */ break;
+                case 0x0A: /* Wait for key press, store in VX */ break;
+                case 0x15: /* Set delay timer = VX */ break;
+                case 0x18: /* Set sound timer = VX */ break;
+                case 0x1E: /* Add VX to I */ break;
+                case 0x29: /* Set I to font sprite for digit VX */ break;
+                case 0x33: /* Store BCD of VX */ break;
+                case 0x55: /* Store registers V0-VX in memory */ break;
+                case 0x65: /* Read registers V0-VX from memory */ break;
+                default: printf("Unknown opcode: 0x%X\n", instr.opcode); break;
+            }
+            break;
+
+        default:
+            printf("Unknown opcode: 0x%X\n", instr.opcode);
+            break;
+    }
+}
+
+// CPU Cycle Function
+void emulate_cycle(Chip8* cpu) {
+    // 1. Fetch
+    uint16_t opcode = (cpu->memory[cpu->PC] << 8) | cpu->memory[cpu->PC + 1];
+    cpu->PC += 2;
+
+    // 2. Decode
+    Instruction instr = decode(opcode);
+
+    // 3. Execute
+    execute(cpu, instr);
+}
+
+int main(int argc, char** argv) {
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+
+    printf("1. Program started!\n");
+
+    if (argc < 2) {
+        fprintf(stderr, "Usage: %s <path_to_rom>\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    srand((unsigned int)time(NULL));
+
+    Chip8 cpu;
+    reset(&cpu);
+
+    printf("2. Loading ROM...\n");
+    if (!load_rom(&cpu, argv[1])) {
+        // Error message is already printed inside load_rom
+        return EXIT_FAILURE;
+    }
+
+    printf("3. Initializing Display...\n");
+    if (!init_display()) {
+        return EXIT_FAILURE;
+    }
+
+    printf("3. Initializing Display...\n");
+    bool is_running = true;
+    while (is_running) {
+        // Handle window events (like quitting)
+        is_running = process_events();
+
+        emulate_cycle(&cpu);
+
+        // In a real emulator you'd cap this to ~60hz, but for the IBM Logo 
+        // updating every cycle is fine to see it render.
+        update_display(cpu.display);
+        
+        // Add a small delay so it doesn't run millions of instructions per second
+        SDL_Delay(2);
+    }
+
+    cleanup_display();
+    return EXIT_SUCCESS;
+}
