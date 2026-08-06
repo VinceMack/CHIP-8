@@ -26,21 +26,31 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(SDL2)
 
 # Define your emulator executable
-add_executable(chip8 
-    src/interpreter.c 
-    src/display_emulator.c
+add_executable(chip8_vm 
+    src/virtual_machine/interpreter.c 
+    src/virtual_machine/hardware_emulator.c
+)
+
+# CHIP-8 static disassembler (pure C, no SDL dependency)
+add_executable(disassembler
+    src/disassembler/disassembler.c
+)
+
+# CHIP-8 static assembler (pure C, no SDL dependency)
+add_executable(assembler
+    src/assembler/assembler.c
 )
 
 # Link SDL2 to your project (SDL2main MUST come before SDL2)
-target_link_libraries(chip8 PRIVATE SDL2::SDL2main SDL2::SDL2)
+target_link_libraries(chip8_vm PRIVATE SDL2::SDL2main SDL2::SDL2)
 
 # Override SDL's default GUI behavior and force it to be a console app!
-target_link_options(chip8 PRIVATE -mconsole)
+target_link_options(chip8_vm PRIVATE -mconsole)
 
 # (Put this at the very bottom of CMakeLists.txt)
 # Automatically copy the SDL2.dll to the folder with the executable
-add_custom_command(TARGET chip8 POST_BUILD
+add_custom_command(TARGET chip8_vm POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
     $<TARGET_FILE:SDL2::SDL2>
-    $<TARGET_FILE_DIR:chip8>
+    $<TARGET_FILE_DIR:chip8_vm>
 )

@@ -5,7 +5,7 @@
 #include <string.h>
 #include <time.h>
 #include <SDL.h>          
-#include "display_emulator.h"
+#include "hardware_emulator.h"
 
 // --- CHIP-8 SYSTEM CONSTANTS ---
 #define MEMORY_SIZE 4096
